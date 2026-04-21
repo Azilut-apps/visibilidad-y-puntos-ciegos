@@ -1,0 +1,1119 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0"/>
+  <title>Control de Visibilidad — Azilut SA</title>
+  
+  <!-- PWA & Mobile Meta -->
+  <link rel="manifest" href="manifest.json">
+  <meta name="theme-color" content="#020617">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Visibilidad">
+  <link rel="apple-touch-icon" href="icon.png">
+  
+  <script src="https://cdn.jsdelivr.net/npm/react@18/umd/react.production.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@babel/standalone@7/babel.min.js"></script>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; background: #020617; }
+    body { font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; color: #e2e8f0; -webkit-text-size-adjust: 100%; }
+    select, input, textarea, button { font-family: inherit; }
+    select option { background: #1e293b !important; color: #e2e8f0 !important; }
+    input[type="date"]::-webkit-calendar-picker-indicator { filter: invert(0.7) brightness(1.5); cursor: pointer; }
+    ::-webkit-scrollbar { width: 5px; } ::-webkit-scrollbar-track { background: #0f172a; }
+    ::-webkit-scrollbar-thumb { background: #334155; border-radius: 3px; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect, useCallback } = React;
+
+    // Register Service Worker
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js').catch(err => console.log('SW fail:', err));
+      });
+    }
+
+    /* ═══════════════════════════════════════════════════════════════
+       CONSTANTS
+    ═══════════════════════════════════════════════════════════════ */
+
+    const SECTOR_DEFS = [
+      { id:"N",  label:"Frontal",      start:-112.5, end:-67.5  },
+      { id:"NE", label:"Frente-Der.",  start:-67.5,  end:-22.5  },
+      { id:"E",  label:"Lateral Der.", start:-22.5,  end:22.5   },
+      { id:"SE", label:"Tras.-Der.",   start:22.5,   end:67.5   },
+      { id:"S",  label:"Trasero",      start:67.5,   end:112.5  },
+      { id:"SW", label:"Tras.-Izq.",   start:112.5,  end:157.5  },
+      { id:"W",  label:"Lateral Izq.", start:157.5,  end:202.5  },
+      { id:"NW", label:"Frente-Izq.",  start:202.5,  end:247.5  },
+    ];
+
+    const ZONE_CYCLE = ["gris","verde","amarillo","rojo"];
+    const ZONE_CFG = {
+      gris:     { fill:"#64748b", border:"#475569", label:"Sin clasificar" },
+      verde:    { fill:"#16a34a", border:"#15803d", label:"Visión directa" },
+      amarillo: { fill:"#d97706", border:"#b45309", label:"Espejo / Cámara" },
+      rojo:     { fill:"#dc2626", border:"#b91c1c", label:"Punto ciego" },
+    };
+
+    const CHECKLIST = [
+      { id:"c1",  norma:"ISO 5006",  cat:"Campo Visual", txt:"Campo visual desde cabina verificado según plantilla ISO 5006" },
+      { id:"c2",  norma:"ISO 5006",  cat:"Espejos",      txt:"Espejos retrovisores completos, limpios y bien regulados" },
+      { id:"c3",  norma:"ISO 5006",  cat:"Espejos",      txt:"Espejos convexos auxiliares instalados y funcionales" },
+      { id:"c4",  norma:"ISO 16001", cat:"Cámaras",      txt:"Cámaras de retroceso/lateral operativas con imagen clara" },
+      { id:"c5",  norma:"ISO 16001", cat:"Sensores",     txt:"Sensores de proximidad activos y calibrados" },
+      { id:"c6",  norma:"ISO 16001", cat:"Alarmas",      txt:"Alarmas visuales/sonoras funcionales al detectar objetos/personas" },
+      { id:"c7",  norma:"API RP 54", cat:"Perímetro",    txt:"Perímetro mínimo 3 m señalizado (conos / cintas / balizas)" },
+      { id:"c8",  norma:"API RP 54", cat:"Señalización", txt:"Balizas luminosas activas en zona de exclusión" },
+      { id:"c9",  norma:"General",   cat:"Iluminación",  txt:"Luces de trabajo (faros, balizas) operativas" },
+      { id:"c10", norma:"General",   cat:"Comunicación", txt:"Protocolo de comunicación con vigías establecido" },
+      // Nuevos items Versión 1
+      { id:"c11", norma:"ISO 39001", cat:"Clima",        txt:"Visibilidad ≥ 100 m, sin niebla intensa, lluvia fuerte o humo" },
+      { id:"c12", norma:"ISO 39001", cat:"Camino",       txt:"Superficie libre de derrames, obstáculos o irregularidades" },
+      { id:"c13", norma:"ISO 39001", cat:"Señalización", txt:"Cartelería visible, balizas operativas, rutas definidas" },
+      { id:"c14", norma:"Ley 24449", cat:"Perímetro",    txt:"Zona delimitada, personal fuera de zona de exclusión" },
+      { id:"c15", norma:"SMN",       cat:"Clima Ext.",   txt:"Chequeo meteorológico oficial. Visibilidad > 100 m" },
+      { id:"c16", norma:"Ley 24449", cat:"Vehículo",     txt:"Frenos, luces, neumáticos, bocina y alarmas operativas" },
+      { id:"c17", norma:"Ley 24449", cat:"Carga",        txt:"Carga estibada y asegurada según normativa (y ADR si aplica)" },
+      { id:"c18", norma:"Document.", cat:"Legales",      txt:"Habilitación, licencia del chofer, permisos de carga" },
+      { id:"c19", norma:"Logística", cat:"Ruta",         txt:"Ruta definida y aprobada por YPF SA con puntos de control" },
+      { id:"c20", norma:"HSE",       cat:"Operador",     txt:"Descanso ≥ 8 h, sin consumo de alcohol/drogas" },
+    ];
+
+    const MOVIMIENTOS = [
+      { id:"critica", label:"Maniobras críticas con camiones (Destilería)" },
+      { id:"izaje",   label:"Maniobra de izaje / Maquinaria en destilería" },
+      { id:"viaje",   label:"Viajes con carga" },
+    ];
+
+    const POSICIONES = Array.from({length:12}, (_,i) => ({
+      id:`P${i+1}`, label:`P${i+1}`, angulo: i * 30,
+    }));
+
+    const TABS = [
+      { id:"id",        icon:"👤", short:"ID",     full:"Identificación"  },
+      { id:"diagrama",  icon:"🗺️", short:"Mapa",    full:"Diagrama"        },
+      { id:"check",     icon:"✅", short:"Check",  full:"Checklist"       },
+      { id:"ensayo",    icon:"🔬", short:"Ensayo", full:"Ensayo Estático" },
+      { id:"resumen",   icon:"📋", short:"Resumen",full:"Resumen & Firma" },
+      { id:"historial", icon:"🗂️", short:"Histor.", full:"Historial"      },
+    ];
+
+    const CHECKLIST_GROUPS = [
+      { id:"g-clima",   icon:"🌦️", label:"Clima y Terreno",  items:["c11", "c12", "c15"] },
+      { id:"g-oper",    icon:"⚙️", label:"Operación Gen.",   items:["c9", "c10", "c19", "c20"] },
+      { id:"g-iso",     icon:"🏢", label:"Sistemas ISO",    items:["c1", "c2", "c3", "c4", "c5", "c6"] },
+      { id:"g-perim",   icon:"🚧", label:"Zona Exclusión",  items:["c7", "c8", "c13", "c14"] },
+      { id:"g-vehic",   icon:"🚛", label:"Vehículo/Carga",   items:["c16", "c17"] },
+      { id:"g-docs",    icon:"📄", label:"Documentación",    items:["c18"] },
+    ];
+
+    const UNIDADES = [
+      "",
+      "CA-02 - Ford - KEF 062",
+      "CA-06 - Ford - KFV 308",
+      "CA-08 - Ford - GQL 399",
+      "CA-09 - Ford - GBC 376",
+      "CA-10 - Ford - FXV 067",
+      "CA-11 - Peugeot - MPY 698",
+      "CA-12 - Volkswagen - NNP 230",
+      "CA-13 - Citroën - AC 015 YB",
+      "CA-14 - Citroën - AC 015 YD",
+      "CA-15 - Citroën - AC 015 YE",
+      "CA-16 - Citroën - AC 015 YF",
+      "CA-17 - Citroën - AC 015 ZV",
+      "CA-18 - Citroën - AC 015 ZZ",
+      "CA-19 - Volkswagen - AE 923 UT",
+      "CA-20 - Volkswagen - AE 923 UU",
+      "CA-21 - Renault - AF 730 NK",
+      "CA-22 - Renault - AF 730 NL",
+      "CA-23 - Mercedes Benz - AF 800 XA",
+      "CA-24 - Volkswagen - AF 954 ML",
+      "CA-25 - Volkswagen - AG 036 NE",
+      "Equipo - John Deere - BHV54",
+      "MA-01 - Manitou - DNQ12",
+      "Equipo - Mitsubishi - DIK85",
+      "Otra / Especificar",
+    ];
+
+    /* ═══════════════════════════════════════════════════════════════
+       DATA
+    ═══════════════════════════════════════════════════════════════ */
+
+    function makeReg() {
+      return {
+        id: Date.now().toString(),
+        ts: new Date().toISOString(),
+        quienEfectua: "operador",
+        apellido:"", nombre:"", dni:"",
+        evaluadorApellido:"", evaluadorNombre:"", evaluadorDNI:"",
+        unidad:"", unidadCustom:"",
+        lugar:"", obra:"",
+        tipoMovimiento: "critica",
+        fecha: new Date().toISOString().split("T")[0],
+        zonas:     Object.fromEntries(SECTOR_DEFS.map(s => [s.id, "gris"])),
+        checklist: Object.fromEntries(CHECKLIST.map(c => [c.id, null])),
+        ensayo:    Object.fromEntries(POSICIONES.map(p => [p.id, { visible:null, medio:"directa", obs:"" }])),
+        obs:"",
+        accionCorrectiva:"",
+        liberado: false,
+      };
+    }
+
+    function getUnidadLabel(r) {
+      if (!r) return "—";
+      if (r.unidad === "Otra / Especificar") return r.unidadCustom || "Otra";
+      return r.unidad || "—";
+    }
+
+    function calcEstado(r) {
+      if (r.liberado) return "APTO (Con Acción Correctiva)";
+      
+      const items = getChecklistForMov(r.tipoMovimiento);
+      const hasRed  = Object.values(r.zonas).some(z => z === "rojo");
+      const chkFail = items.some(c => r.checklist[c.id] === false);
+      const ensFail = r.tipoMovimiento === "izaje" && POSICIONES.some(p => r.ensayo[p.id]?.visible === false);
+      
+      if (hasRed || chkFail || ensFail) return "NO APTO";
+      
+      const zonasDone = Object.values(r.zonas).every(z => z !== "gris");
+      const chkDone   = items.every(c => r.checklist[c.id] !== null);
+      const ensDone   = r.tipoMovimiento !== "izaje" || POSICIONES.every(p => r.ensayo[p.id]?.visible !== null);
+      
+      return (zonasDone && chkDone && ensDone) ? "APTO" : null;
+    }
+
+    function getChecklistForMov(mov) {
+      // Clima y condiciones siempre visibles
+      const fixed = ["c11", "c12", "c15"];
+      const generalIds = ["c9", "c10"];
+      const iso16001Ids = ["c4", "c5", "c6"];
+      const iso5006Ids = ["c1", "c2", "c3"];
+      const apiIds = ["c7", "c8"];
+      
+      let dynamic = [];
+      if (mov === "critica") {
+        dynamic = [...generalIds, ...iso16001Ids, "c13", "c14"];
+      } else if (mov === "izaje") {
+        dynamic = [...generalIds, ...iso5006Ids, ...apiIds];
+      } else if (mov === "viaje") {
+        dynamic = [...generalIds, ...iso16001Ids, "c16", "c17", "c18", "c19", "c20"];
+      }
+      
+      const allIds = [...new Set([...fixed, ...dynamic])];
+      return CHECKLIST.filter(c => allIds.includes(c.id));
+    }
+
+    /* ═══════════════════════════════════════════════════════════════
+       SVG UTILS
+    ═══════════════════════════════════════════════════════════════ */
+
+    function arcPath(cx, cy, r1, r2, a1, a2) {
+      const rad = d => d * Math.PI / 180;
+      const pt  = (r, a) => `${(cx + r*Math.cos(rad(a))).toFixed(2)} ${(cy + r*Math.sin(rad(a))).toFixed(2)}`;
+      const lg  = (a2 - a1) > 180 ? 1 : 0;
+      return `M${pt(r1,a1)} L${pt(r2,a1)} A${r2},${r2} 0 ${lg} 1 ${pt(r2,a2)} L${pt(r1,a2)} A${r1},${r1} 0 ${lg} 0 ${pt(r1,a1)} Z`;
+    }
+
+    /* ═══════════════════════════════════════════════════════════════
+       EXPORT PDF  ← CORREGIDO: usa blob URL (no window.open bloqueado)
+    ═══════════════════════════════════════════════════════════════ */
+
+    function exportPDF(r) {
+      const unidadLabel = getUnidadLabel(r);
+      const zona = id => ZONE_CFG[r.zonas[id]]?.label || "—";
+      const chk  = id => r.checklist[id]===true?"✓ OK":r.checklist[id]===false?"✗ NO":"—";
+      const vis  = id => r.ensayo[id]?.visible===true?"✓ SÍ":r.ensayo[id]?.visible===false?"✗ NO":"—";
+      const est  = calcEstado(r);
+
+      const evaluadorRow = r.quienEfectua === "otro" 
+        ? `<tr><th>Realizador Técnico</th><td><strong>${r.evaluadorApellido}, ${r.evaluadorNombre}</strong></td><th>DNI</th><td>${r.evaluadorDNI}</td></tr>`
+        : "";
+
+      // Diagrama de ensayo para PDF
+      const cx=100, cy=105, rT=75;
+      const pts = POSICIONES.map(p => {
+        const e   = r.ensayo[p.id] || {};
+        const angDeg = p.angulo - 90;
+        const angRad = angDeg * Math.PI / 180;
+        const x   = cx + rT * Math.cos(angRad);
+        const y   = cy + rT * Math.sin(angRad);
+        const c   = e.visible === true ? "#16a34a" : (e.visible === false ? "#dc2626" : "#cbd5e1");
+        
+        // Etiqueta de grado
+        const lx  = cx + (rT + 14) * Math.cos(angRad);
+        const ly  = cy + (rT + 14) * Math.sin(angRad);
+        
+        return `
+          <circle cx="${x}" cy="${y}" r="6" fill="${c}" stroke="#fff" stroke-width="1"/>
+          <text x="${x}" y="${y}" font-size="5" text-anchor="middle" dominant-baseline="middle" fill="#fff" font-weight="900">${p.id}</text>
+          <text x="${lx}" y="${ly}" font-size="4.5" text-anchor="middle" dominant-baseline="middle" fill="#64748b" font-weight="700">${p.angulo}°</text>
+        `;
+      }).join("");
+
+      const html = `<!DOCTYPE html><html><head><meta charset="utf-8">
+<title>Protocolo – ${r.apellido} ${r.nombre}</title>
+<style>
+@page { size: A4 portrait; margin: 8mm 10mm; }
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:'Segoe UI',Arial,sans-serif;font-size:9px;color:#1e293b;line-height:1.2;background:#fff}
+.header{background:#0f172a;color:white;padding:10px 15px;border-radius:4px;margin-bottom:10px;display:flex;justify-content:space-between;align-items:center}
+.header h1{font-size:12px;font-weight:800;text-transform:uppercase}
+.header p{font-size:8px;color:#94a3b8}
+h2{font-size:9px;color:#0f172a;margin:8px 0 4px;text-transform:uppercase;letter-spacing:.5px;font-weight:800;border-bottom:1px solid #e2e8f0;padding-bottom:2px}
+table{width:100%;border-collapse:collapse;font-size:8.5px;margin-bottom:4px}
+td,th{border:1px solid #e2e8f0;padding:3px 6px;vertical-align:middle}
+th{background:#f8fafc;font-weight:700;color:#475569;font-size:7.5px;text-transform:uppercase}
+.ok{color:#15803d;font-weight:700}.no{color:#b91c1c;font-weight:700}.nd{color:#94a3b8}
+.estado-box{text-align:center;padding:8px;border-radius:6px;margin:5px 0;border:1.5px solid}
+.apto-box{background:#f0fdf4;border-color:#16a34a;color:#15803d}.noapto-box{background:#fef2f2;border-color:#dc2626;color:#b91c1c}.pend-box{background:#f8fafc;border-color:#cbd5e1;color:#64748b}
+.estado-txt{font-size:16px;font-weight:900;letter-spacing:2px}
+.grid-2{display:grid;grid-template-columns:1fr 1fr;gap:15px}
+.firma-area{margin-top:15px;display:grid;grid-template-columns:1fr 1fr;gap:30px}
+.firma-box{border-top:1px solid #0f172a;padding-top:4px;text-align:center;font-size:8px;color:#475569}
+.no-print{margin-bottom:10px}
+@media print{.no-print{display:none!important}}
+.tag{display:inline-block;background:#1e3a5f;color:white;font-size:6.5px;padding:1px 4px;border-radius:2px;font-weight:700;margin-right:2px}
+.chk-grid{display:grid;grid-template-columns:1fr 1fr;gap:2px 10px}
+.chk-item{display:flex;justify-content:space-between;align-items:center;border-bottom:0.5px solid #f1f5f9;padding:2px 0}
+</style></head><body>
+<div class="no-print"><button onclick="window.print()" style="background:#0f172a;color:white;border:none;padding:6px 14px;border-radius:4px;cursor:pointer;font-size:11px;font-weight:600">🖨️ IMPRIMIR PROTOCOLO (A4)</button></div>
+<div class="header">
+  <div><h1>Azilut SA — Seguridad Vial</h1><p>Control de Visibilidad e ISO 5006</p></div>
+  <div style="text-align:right"><p>Generado: ${new Date().toLocaleDateString("es-AR")} ${new Date().toLocaleTimeString("es-AR").slice(0,5)}</p></div>
+</div>
+
+<h2>1. Identificación</h2>
+<table><tr>
+  <th style="width:15%">Operador</th><td><strong>${r.apellido}, ${r.nombre}</strong></td>
+  <th style="width:10%">DNI</th><td>${r.dni}</td>
+  <th style="width:10%">Fecha</th><td>${r.fecha}</td>
+</tr>
+${evaluadorRow}
+<tr>
+  <th>Unidad</th><td colspan="3">${unidadLabel}</td>
+  <th>Movimiento</th><td>${MOVIMIENTOS.find(m=>m.id===r.tipoMovimiento)?.label.split("(")[0] || r.tipoMovimiento}</td>
+</tr><tr>
+  <th>Lugar/Obra</th><td colspan="5">${r.lugar || "—"} / ${r.obra || "—"}</td>
+</tr></table>
+
+<div class="grid-2">
+  <div>
+    <h2>2. Ensayo Estático (Gráfica)</h2>
+    <div style="text-align:center; background:#f8fafc; border-radius:6px; padding:10px; border:1px solid #e2e8f0">
+      <svg viewBox="0 0 200 215" style="width:100%; height:220px; max-width:280px">
+        <circle cx="${cx}" cy="${cy}" r="${rT}" fill="none" stroke="#cbd5e1" stroke-width="0.5" stroke-dasharray="3 2"/>
+        <rect x="${cx-8}" y="${cy-12}" width="16" height="24" rx="2" fill="#1e293b"/>
+        <polygon points="${cx},${cy-15} ${cx-4},${cy-10} ${cx+4},${cy-10}" fill="#fbbf24"/>
+        ${pts}
+        <text x="${cx}" y="12" text-anchor="middle" font-size="7" fill="#64748b" font-weight="800">▲ FRENTE</text>
+      </svg>
+    </div>
+  </div>
+  <div>
+    <h2>3. Detalle de Visibilidad</h2>
+    <table style="font-size:7.5px"><tr><th>Pos.</th><th>Ang.</th><th>Estado</th><th>Medio</th></tr>
+    ${POSICIONES.map(p => {const e=r.ensayo[p.id]||{}; return `<tr><td>${p.id}</td><td>${p.angulo}°</td><td class="${e.visible===true?"ok":e.visible===false?"no":"nd"}">${vis(p.id)}</td><td>${e.medio||"—"}</td></tr>`}).join("")}
+    </table>
+    <div class="estado-box ${est?.includes("APTO")?"apto-box":est==="NO APTO"?"noapto-box":"pend-box"}">
+      <div style="font-size:7px; text-transform:uppercase; margin-bottom:2px">Resultado Final</div>
+      <div class="estado-txt">${est||"PENDIENTE"}</div>
+    </div>
+  </div>
+</div>
+
+<h2>4. Checklist de Condiciones y Seguridad</h2>
+<div class="chk-grid">
+  ${getChecklistForMov(r.tipoMovimiento).map(c => `
+    <div class="chk-item">
+      <div style="flex:1; padding-right:5px"><strong>${c.norma}:</strong> ${c.txt}</div>
+      <div class="${r.checklist[c.id]===true?"ok":r.checklist[c.id]===false?"no":"nd"}" style="width:35px; text-align:right">${chk(c.id)}</div>
+    </div>
+  `).join("")}
+</div>
+
+${r.obs || r.accionCorrectiva ? `
+<div class="grid-2" style="margin-top:5px; gap:10px">
+  ${r.obs ? `<div style="border:1px solid #e2e8f0; padding:4px; border-radius:3px"><strong>OBS:</strong> ${r.obs}</div>` : ""}
+  ${r.accionCorrectiva ? `<div style="border:1px solid #dc2626; background:#fef2f2; padding:4px; border-radius:3px; color:#b91c1c"><strong>ACCIÓN:</strong> ${r.accionCorrectiva}</div>` : ""}
+</div>` : ""}
+
+<div class="firma-area">
+  <div class="firma-box"><p style="margin-bottom:20px"></p><p><strong>${r.apellido}, ${r.nombre}</strong></p><p>Operador (Firma)</p></div>
+  <div class="firma-box"><p style="margin-bottom:20px"></p><p><strong>${r.quienEfectua==="otro"?`${r.evaluadorApellido}, ${r.evaluadorNombre}`:"Responsable"}</strong></p><p>${r.quienEfectua==="otro"?"Evaluador Técnico":"Firma Autorizada"}</p></div>
+</div>
+</body></html>`;
+
+      /* Blob URL — funciona en celular y PC, sin popup bloqueado */
+      const blob = new Blob([html], { type: "text/html;charset=utf-8" });
+      const url  = URL.createObjectURL(blob);
+      const a    = document.createElement("a");
+      a.href = url;
+      a.target = "_blank";
+      a.rel = "noopener noreferrer";
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => { document.body.removeChild(a); URL.revokeObjectURL(url); }, 3000);
+    }
+
+    /* ═══════════════════════════════════════════════════════════════
+       EXPORT CSV
+    ═══════════════════════════════════════════════════════════════ */
+
+    function exportCSV(regs) {
+      const hdrs = ["ID","Fecha","QuienEfectua","Reg_Apellido","Reg_Nombre","Reg_DNI","Eval_Apellido","Eval_Nombre","Eval_DNI","Unidad","Estado",
+        ...SECTOR_DEFS.map(s=>`Zona_${s.id}`),
+        ...CHECKLIST.map(c=>`Check_${c.id}`),
+        ...POSICIONES.flatMap(p=>[`Ensayo_${p.id}_Visible`,`Ensayo_${p.id}_Medio`]),
+        "Observaciones"
+      ];
+      const rows = regs.map(r => [
+        r.id, r.fecha, r.quienEfectua, r.apellido, r.nombre, r.dni, 
+        r.evaluadorApellido||"", r.evaluadorNombre||"", r.evaluadorDNI||"",
+        getUnidadLabel(r), calcEstado(r)||"",
+        ...SECTOR_DEFS.map(s => r.zonas[s.id]||""),
+        ...CHECKLIST.map(c => r.checklist[c.id]===true?"OK":r.checklist[c.id]===false?"NO":""),
+        ...POSICIONES.flatMap(p => [
+          r.ensayo[p.id]?.visible===true?"SI":r.ensayo[p.id]?.visible===false?"NO":"",
+          r.ensayo[p.id]?.medio||""
+        ]),
+        (r.obs||"").replace(/,/g,";").replace(/\n/g," ")
+      ]);
+      const csv = [hdrs,...rows].map(r=>r.map(v=>`"${String(v).replace(/"/g,'""')}"`).join(",")).join("\r\n");
+      const blob = new Blob(["\uFEFF"+csv], {type:"text/csv;charset=utf-8"});
+      const url  = URL.createObjectURL(blob);
+      const a    = document.createElement("a");
+      a.href = url; a.download = `visibilidad_${Date.now()}.csv`;
+      document.body.appendChild(a); a.click();
+      setTimeout(()=>{ document.body.removeChild(a); URL.revokeObjectURL(url); }, 500);
+    }
+
+    /* ═══════════════════════════════════════════════════════════════
+       STYLES
+    ═══════════════════════════════════════════════════════════════ */
+
+    const S = {
+      input: {
+        width:"100%", border:"1px solid #334155", borderRadius:6,
+        padding:"9px 12px", fontSize:14, background:"#0f172a",
+        color:"#e2e8f0", outline:"none", transition:"border-color .15s",
+        fontFamily:"inherit", WebkitAppearance:"none", appearance:"none",
+      },
+      label: {
+        display:"block", fontSize:10, fontWeight:700, color:"#64748b",
+        marginBottom:4, textTransform:"uppercase", letterSpacing:"0.7px",
+      },
+      card: {
+        border:"1px solid #1e293b", borderRadius:8, padding:"12px 14px",
+        background:"#0f172a", marginBottom:8,
+      },
+      btn: (active, color) => ({
+        padding:"7px 14px", borderRadius:6, fontSize:12, fontWeight:700,
+        border:`2px solid ${active ? (color==="green"?"#16a34a":"#dc2626") : (color==="green"?"#16a34a55":"#dc262655")}`,
+        background: active ? (color==="green"?"#16a34a":"#dc2626") : "transparent",
+        color: active ? "white" : (color==="green"?"#4ade80":"#f87171"),
+        cursor:"pointer", transition:"all .15s",
+      }),
+      sectionTitle: {
+        fontSize:11, fontWeight:800, color:"#94a3b8", textTransform:"uppercase",
+        letterSpacing:"1.2px", borderBottom:"1px solid #1e293b", paddingBottom:8,
+        marginBottom:14, display:"block",
+      },
+      tag: norma => {
+        const c = norma==="ISO 5006"?"#1d4ed8":norma==="ISO 16001"?"#7c3aed":"#b45309";
+        return { fontSize:9, fontWeight:800, color:"white", background:c, padding:"1px 5px", borderRadius:3, flexShrink:0 };
+      },
+    };
+
+    /* ═══════════════════════════════════════════════════════════════
+       DIAGRAM COMPONENT
+    ═══════════════════════════════════════════════════════════════ */
+
+    function Diagram({ zonas, onToggle, readOnly }) {
+      const cx=175, cy=175, r1=40, r2=158, rEx=43;
+      return (
+        <div style={{display:"flex",flexDirection:"column",alignItems:"center",gap:12}}>
+          <svg viewBox="0 0 350 350" style={{width:"100%",maxWidth:300,userSelect:"none",touchAction:"manipulation"}}>
+            <circle cx={cx} cy={cy} r={r2} fill="none" stroke="#334155" strokeWidth="1" strokeDasharray="5 3" opacity={0.4}/>
+            {SECTOR_DEFS.map(s => {
+              const cfg = ZONE_CFG[zonas[s.id]] || ZONE_CFG.gris;
+              const mid = (s.start + s.end) / 2;
+              const rad = mid * Math.PI / 180;
+              const lr  = (r1 + r2) / 2;
+              return (
+                <g key={s.id} onClick={() => !readOnly && onToggle(s.id)} style={{cursor:readOnly?"default":"pointer"}}>
+                  <path d={arcPath(cx,cy,r1,r2,s.start,s.end)} fill={cfg.fill} fillOpacity={0.82} stroke={cfg.border} strokeWidth="1.5"/>
+                  <text x={(cx + lr*Math.cos(rad)).toFixed(1)} y={(cy + lr*Math.sin(rad)).toFixed(1)}
+                    textAnchor="middle" dominantBaseline="middle" fontSize="8" fill="white" fontWeight="700"
+                    style={{pointerEvents:"none"}}>
+                    {s.label}
+                  </text>
+                </g>
+              );
+            })}
+            <circle cx={cx} cy={cy} r={rEx} fill="#ef4444" fillOpacity={0.12} stroke="#ef4444" strokeWidth="1.5" strokeDasharray="4 2"/>
+            <rect x={cx-16} y={cy-28} width={32} height={56} rx={4} fill="#0f172a" stroke="#1e293b" strokeWidth="1.5"/>
+            <rect x={cx-13} y={cy-27} width={26} height={20} rx={2} fill="#1e40af" opacity={0.9}/>
+            <polygon points={`${cx},${cy-33} ${cx-6},${cy-26} ${cx+6},${cy-26}`} fill="#fbbf24"/>
+            <text x={cx} y={10} textAnchor="middle" fontSize="8" fill="#94a3b8" fontWeight="600" letterSpacing="1">▲ FRENTE</text>
+            <text x={cx} y={343} textAnchor="middle" fontSize="7" fill="#64748b">ISO 5006:2017 — Radio 12 m</text>
+            <text x={cx+rEx+3} y={cy+4} fontSize="6.5" fill="#ef4444" fontWeight="700">3 m</text>
+          </svg>
+          <div style={{display:"flex",flexWrap:"wrap",gap:"6px 12px",justifyContent:"center"}}>
+            {Object.entries(ZONE_CFG).map(([k,v]) => (
+              <span key={k} style={{display:"flex",alignItems:"center",gap:4,fontSize:11,color:"#94a3b8"}}>
+                <span style={{width:10,height:10,borderRadius:2,background:v.fill,display:"inline-block",flexShrink:0}}/>
+                {v.label}
+              </span>
+            ))}
+          </div>
+          {!readOnly && <p style={{fontSize:11,color:"#64748b",textAlign:"center"}}>Tocá cada sector para cambiar su clasificación</p>}
+        </div>
+      );
+    }
+
+    /* ═══════════════════════════════════════════════════════════════
+       PANELS — definidos FUERA de App para evitar remount en cada render
+       (este era el bug que congelaba los inputs)
+    ═══════════════════════════════════════════════════════════════ */
+
+    function PanelID({ reg, upd }) {
+      const showCustom = reg.unidad === "Otra / Especificar";
+      return (
+        <div>
+          <span style={S.sectionTitle}>Identificación del Operador y Realizador</span>
+          
+          <div style={{display:"flex", gap:10, marginBottom:16}}>
+            <button 
+              onClick={()=>upd({quienEfectua:"operador"})}
+              style={{...S.btn(reg.quienEfectua==="operador","green"), flex:1, padding:"12px"}}>
+              Soy el Operador
+            </button>
+            <button 
+              onClick={()=>upd({quienEfectua:"otro"})}
+              style={{...S.btn(reg.quienEfectua==="otro","green"), flex:1, padding:"12px"}}>
+              No soy el Operador
+            </button>
+          </div>
+
+          {reg.quienEfectua === "otro" && (
+            <div style={{...S.card, borderColor:"#3b82f644", background:"#1e293b33", marginBottom:20}}>
+              <p style={{fontSize:11, color:"#3b82f6", fontWeight:800, marginBottom:10, textTransform:"uppercase"}}>Datos del Evaluador / Técnico</p>
+              <div style={{display:"grid", gridTemplateColumns:"1fr 1fr", gap:10}}>
+                <div>
+                  <label style={S.label}>Tu Apellido</label>
+                  <input style={S.input} value={reg.evaluadorApellido} placeholder="Apodo/Apellido"
+                    onChange={e=>upd({evaluadorApellido:e.target.value})}/>
+                </div>
+                <div>
+                  <label style={S.label}>Tu Nombre</label>
+                  <input style={S.input} value={reg.evaluadorNombre} placeholder="Nombre"
+                    onChange={e=>upd({evaluadorNombre:e.target.value})}/>
+                </div>
+                <div style={{gridColumn:"1/-1"}}>
+                  <label style={S.label}>DNI / Legajo</label>
+                  <input style={S.input} value={reg.evaluadorDNI} placeholder="Documento"
+                    onChange={e=>upd({evaluadorDNI:e.target.value})}/>
+                </div>
+              </div>
+            </div>
+          )}
+
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12,marginBottom:14}}>
+            {/* Cabecera Datos del Chofer */}
+            <div style={{gridColumn:"1/-1"}}>
+              <p style={{fontSize:11, color:"#64748b", fontWeight:800, textTransform:"uppercase"}}>{reg.quienEfectua==="otro"?"Datos del Operador evaluado":"Mis Datos (Operador)"}</p>
+            </div>
+            {/* Apellido */}
+            <div>
+              <label style={S.label}>Apellido</label>
+              <input style={S.input} value={reg.apellido} placeholder="RODRÍGUEZ" autoComplete="off"
+                onFocus={e=>e.target.style.borderColor="#3b82f6"}
+                onBlur={e=>e.target.style.borderColor="#334155"}
+                onChange={e=>upd({apellido:e.target.value})}/>
+            </div>
+            {/* Nombre */}
+            <div>
+              <label style={S.label}>Nombre</label>
+              <input style={S.input} value={reg.nombre} placeholder="Carlos Alberto" autoComplete="off"
+                onFocus={e=>e.target.style.borderColor="#3b82f6"}
+                onBlur={e=>e.target.style.borderColor="#334155"}
+                onChange={e=>upd({nombre:e.target.value})}/>
+            </div>
+            {/* DNI */}
+            <div>
+              <label style={S.label}>DNI</label>
+              <input style={S.input} value={reg.dni} placeholder="27.450.123" autoComplete="off"
+                inputMode="numeric"
+                onFocus={e=>e.target.style.borderColor="#3b82f6"}
+                onBlur={e=>e.target.style.borderColor="#334155"}
+                onChange={e=>upd({dni:e.target.value})}/>
+            </div>
+            {/* Fecha */}
+            <div>
+              <label style={S.label}>Fecha</label>
+              <input type="date" style={S.input} value={reg.fecha}
+                onFocus={e=>e.target.style.borderColor="#3b82f6"}
+                onBlur={e=>e.target.style.borderColor="#334155"}
+                onChange={e=>upd({fecha:e.target.value})}/>
+            </div>
+            {/* Unidad — dropdown */}
+            <div style={{gridColumn:"1/-1"}}>
+              <label style={S.label}>Unidad / Maquinaria</label>
+              <div style={{position:"relative"}}>
+                <select
+                  style={{...S.input, paddingRight:36, cursor:"pointer",
+                    backgroundImage:`url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24'%3E%3Cpath fill='%2394a3b8' d='M7 10l5 5 5-5z'/%3E%3C/svg%3E")`,
+                    backgroundRepeat:"no-repeat", backgroundPosition:"right 10px center"}}
+                  value={reg.unidad}
+                  onChange={e=>upd({unidad:e.target.value, unidadCustom:""})}>
+                  <option value="">— Seleccionar unidad —</option>
+                  {UNIDADES.filter(u=>u!=="").map(u=>(
+                    <option key={u} value={u}>{u}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            {/* Campos condicionales Lugar y Obra */}
+            {(reg.tipoMovimiento === "critica" || reg.tipoMovimiento === "izaje") && (
+              <React.Fragment>
+                <div>
+                  <label style={S.label}>Lugar</label>
+                  <input style={S.input} value={reg.lugar} placeholder="Eje: Sector Destilería"
+                    onChange={e=>upd({lugar:e.target.value})}/>
+                </div>
+                <div>
+                  <label style={S.label}>Obra</label>
+                  <input style={S.input} value={reg.obra} placeholder="Nombre de la obra..."
+                    onChange={e=>upd({obra:e.target.value})}/>
+                </div>
+              </React.Fragment>
+            )}
+            {/* Campo libre si Otra */}
+            {showCustom && (
+              <div style={{gridColumn:"1/-1"}}>
+                <label style={S.label}>Especificar Unidad</label>
+                <input style={S.input} value={reg.unidadCustom||""} placeholder="Descripción de la unidad..." autoComplete="off"
+                  onFocus={e=>e.target.style.borderColor="#3b82f6"}
+                  onBlur={e=>e.target.style.borderColor="#334155"}
+                  onChange={e=>upd({unidadCustom:e.target.value})}/>
+              </div>
+            )}
+          </div>
+          {/* Tipo de Movimiento */}
+          <div style={{gridColumn:"1/-1", marginBottom:14}}>
+            <label style={S.label}>Tipo de Movimiento</label>
+            <select style={S.input} value={reg.tipoMovimiento} onChange={e=>upd({tipoMovimiento:e.target.value})}>
+              {MOVIMIENTOS.map(m=><option key={m.id} value={m.id}>{m.label}</option>)}
+            </select>
+          </div>
+
+          <div style={{background:"#0c1a2e",border:"1px solid #1e3a5f",borderRadius:8,padding:"12px 14px",fontSize:11,color:"#93c5fd"}}>
+            <p style={{fontWeight:800,marginBottom:6,fontSize:11,color:"#bfdbfe",letterSpacing:"0.5px"}}>NORMATIVA APLICABLE</p>
+            <p style={{marginBottom:3}}>· <strong>ISO 5006 / ISO 16001 / ISO 39001</strong></p>
+            <p style={{marginBottom:3}}>· <strong>Ley Nac. de Tránsito N° 24.449</strong></p>
+            <p>· <strong>API RP 54</strong> — Operaciones de izaje</p>
+          </div>
+        </div>
+      );
+    }
+
+    function PanelDiagrama({ reg, toggleZona }) {
+      return (
+        <div>
+          <span style={S.sectionTitle}>Diagrama de Zonas — ISO 5006</span>
+          <Diagram zonas={reg.zonas} onToggle={toggleZona}/>
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:6,marginTop:14}}>
+            {SECTOR_DEFS.map(s => {
+              const cfg = ZONE_CFG[reg.zonas[s.id]];
+              return (
+                <div key={s.id} style={{display:"flex",alignItems:"center",justifyContent:"space-between",background:"#0f172a",border:"1px solid #1e293b",borderRadius:6,padding:"6px 10px"}}>
+                  <span style={{fontSize:12,color:"#94a3b8",fontWeight:600}}>{s.label}</span>
+                  <span style={{display:"flex",alignItems:"center",gap:5}}>
+                    <span style={{width:9,height:9,borderRadius:2,background:cfg.fill,display:"inline-block"}}/>
+                    <span style={{fontSize:11,color:"#e2e8f0",fontWeight:700}}>{cfg.label}</span>
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      );
+    }
+
+    function PanelCheck({ reg, upd }) {
+      const items = getChecklistForMov(reg.tipoMovimiento);
+      return (
+        <div>
+          <span style={S.sectionTitle}>Checklist: {MOVIMIENTOS.find(m=>m.id===reg.tipoMovimiento)?.label}</span>
+          
+          {CHECKLIST_GROUPS.map(group => {
+            const groupItems = items.filter(c => group.items.includes(c.id));
+            if (groupItems.length === 0) return null;
+
+            return (
+              <div key={group.id} style={{marginBottom:24}}>
+                <div style={{display:"flex", alignItems:"center", gap:8, marginBottom:12, borderBottom:"1px solid #1e293b", paddingBottom:6}}>
+                  <span style={{fontSize:18}}>{group.icon}</span>
+                  <span style={{fontSize:12, fontWeight:800, color:"#3b82f6", textTransform:"uppercase"}}>{group.label}</span>
+                </div>
+                {groupItems.map(c => {
+                  const v      = reg.checklist[c.id];
+                  const border = v===true?"#16a34a":v===false?"#dc2626":"#1e293b";
+                  const bg     = v===true?"#052e16":v===false?"#1c0707":"#0f172a";
+                  return (
+                    <div key={c.id} style={{...S.card, background:bg, borderColor:border, transition:"all .15s", marginBottom:10}}>
+                      <div style={{display:"flex",alignItems:"flex-start",gap:10}}>
+                        <div style={{flex:1,minWidth:0}}>
+                          <div style={{display:"flex",alignItems:"center",gap:6,marginBottom:4,flexWrap:"wrap"}}>
+                            <span style={S.tag(c.norma)}>{c.norma}</span>
+                          </div>
+                          <p style={{fontSize:12,color:"#cbd5e1",lineHeight:1.45}}>{c.txt}</p>
+                        </div>
+                        <div style={{display:"flex",flexDirection:"column",gap:5,flexShrink:0}}>
+                          <button style={S.btn(v===true,"green")} onClick={()=>upd({checklist:{...reg.checklist,[c.id]:true}})}>✓</button>
+                          <button style={S.btn(v===false,"red")}  onClick={()=>upd({checklist:{...reg.checklist,[c.id]:false}})}>✗</button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            );
+          })}
+        </div>
+      );
+    }
+
+    function PanelEnsayo({ reg, upd }) {
+      const [selP, setSelP] = useState(null);
+
+      if (reg.tipoMovimiento !== "izaje") {
+        return (
+          <div style={{textAlign:"center", padding:"40px 20px", color:"#64748b"}}>
+            <p style={{fontSize:32, marginBottom:10}}>🔬</p>
+            <p style={{fontSize:14, fontWeight:600}}>Ensayo Estático no requerido</p>
+            <p style={{fontSize:12, marginTop:4}}>Este módulo solo aplica a maniobras de izaje o maquinaria especial.</p>
+          </div>
+        );
+      }
+
+      const cx=175, cy=175, rTrack=130;
+      
+      return (
+        <div>
+          <span style={S.sectionTitle}>Ensayo Estático — ISO 5006</span>
+          
+          <div style={{...S.card, marginBottom:16, textAlign:"center"}}>
+            <p style={{fontSize:11, color:"#94a3b8", marginBottom:12}}>Tocá un punto (P1-P12) para cargar visibilidad</p>
+            <svg viewBox="0 0 350 360" style={{width:"100%", maxWidth:300, touchAction:"none"}}>
+              <circle cx={cx} cy={cy} r={rTrack} fill="none" stroke="#334155" strokeWidth="1" strokeDasharray="4 4"/>
+              {POSICIONES.map(p => {
+                const e   = reg.ensayo[p.id] || {};
+                const angRad = (p.angulo - 90) * Math.PI / 180;
+                const px  = cx + rTrack * Math.cos(angRad);
+                const py  = cy + rTrack * Math.sin(angRad);
+                const color = e.visible === true ? "#16a34a" : (e.visible === false ? "#dc2626" : "#475569");
+                const isSel = selP === p.id;
+                
+                // Etiquetas de grados
+                const lx  = cx + (rTrack + 22) * Math.cos(angRad);
+                const ly  = cy + (rTrack + 22) * Math.sin(angRad);
+
+                return (
+                  <g key={p.id} style={{cursor:"pointer"}} onClick={()=>setSelP(p.id)}>
+                    <circle cx={px} cy={py} r={isSel?12:10} fill={color} stroke={isSel?"#3b82f6":"#0f172a"} strokeWidth={isSel?3:1}/>
+                    <text x={px} y={py} textAnchor="middle" dominantBaseline="middle" fontSize="6" fill="white" fontWeight="900">{p.id}</text>
+                    <text x={lx} y={ly} textAnchor="middle" dominantBaseline="middle" fontSize="8" fill="#64748b" fontWeight="600">{p.angulo}°</text>
+                  </g>
+                );
+              })}
+              {/* Vehículo central */}
+              <rect x={cx-10} y={cy-15} width={20} height={30} rx={2} fill="#1e293b" stroke="#334155"/>
+              <text x={cx} y={15} textAnchor="middle" fontSize="8" fill="#475569">FRENTE</text>
+            </svg>
+          </div>
+
+          {selP && (
+            <div style={{...S.card, borderColor:"#3b82f6", background:"#0f172a", marginBottom:16}}>
+              <div style={{display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:10}}>
+                <span style={{fontWeight:800, color:"#3b82f6"}}>Detalle {selP}</span>
+                <button onClick={()=>setSelP(null)} style={{background:"none", border:"none", color:"#64748b", fontSize:18}}>×</button>
+              </div>
+              
+              <div style={{display:"flex", gap:10, marginBottom:10}}>
+                <button 
+                  onClick={()=>upd({ensayo:{...reg.ensayo, [selP]:{...(reg.ensayo[selP]||{}), visible:true}}})}
+                  style={{...S.btn(reg.ensayo[selP]?.visible===true,"green"), flex:1}}>SÍ Visible</button>
+                <button 
+                  onClick={()=>upd({ensayo:{...reg.ensayo, [selP]:{...(reg.ensayo[selP]||{}), visible:false}}})}
+                  style={{...S.btn(reg.ensayo[selP]?.visible===false,"red"), flex:1}}>NO Visible</button>
+              </div>
+
+              {reg.ensayo[selP]?.visible !== null && (
+                <div style={{display:"flex", gap:8}}>
+                  <select 
+                    style={{...S.input, width:"auto", padding:"6px"}}
+                    value={reg.ensayo[selP]?.medio || "directa"}
+                    onChange={e => upd({ensayo:{...reg.ensayo, [selP]:{...reg.ensayo[selP], medio:e.target.value}}})}>
+                    <option value="directa">Directa</option>
+                    <option value="espejo">Espejo</option>
+                    <option value="camara">Cámara</option>
+                    <option value="sensor">Sensor</option>
+                  </select>
+                  <input 
+                    style={{...S.input, padding:"6px"}}
+                    placeholder="Obs..."
+                    value={reg.ensayo[selP]?.obs || ""}
+                    onChange={e => upd({ensayo:{...reg.ensayo, [selP]:{...reg.ensayo[selP], obs:e.target.value}}})}/>
+                </div>
+              )}
+            </div>
+          )}
+
+          <div style={{background:"#1c1407",border:"1px solid #92400e",borderRadius:8,padding:"10px 12px",fontSize:11,color:"#fbbf24"}}>
+            <strong>Norma ISO 5006:</strong> Verificar visibilidad de cilindro de 1.2m en los 12 puntos clave.
+          </div>
+        </div>
+      );
+    }
+
+    function PanelResumen({ reg, upd, saved, saveReg }) {
+      const est      = calcEstado(reg);
+      const chkOK    = CHECKLIST.filter(c=>reg.checklist[c.id]===true).length;
+      const chkNO    = CHECKLIST.filter(c=>reg.checklist[c.id]===false).length;
+      const ensOK    = POSICIONES.filter(p=>reg.ensayo[p.id]?.visible===true).length;
+      const ensNO    = POSICIONES.filter(p=>reg.ensayo[p.id]?.visible===false).length;
+      const zRed     = SECTOR_DEFS.filter(s=>reg.zonas[s.id]==="rojo").length;
+      const zGris    = SECTOR_DEFS.filter(s=>reg.zonas[s.id]==="gris").length;
+      const estColor = est==="APTO"?"#16a34a":est==="NO APTO"?"#dc2626":"#475569";
+      const estBg    = est==="APTO"?"#052e16":est==="NO APTO"?"#1c0707":"#0f172a";
+      return (
+        <div>
+          <span style={S.sectionTitle}>Resumen & Firma</span>
+          <div style={{border:`2px solid ${estColor}`,borderRadius:10,padding:"18px 12px",textAlign:"center",background:estBg,marginBottom:14}}>
+            <div style={{fontSize:26,fontWeight:900,letterSpacing:4,color:estColor}}>{est||"EN CURSO"}</div>
+            <p style={{fontSize:10,color:"#64748b",marginTop:5}}>
+              {est ? "Estado calculado automáticamente según criterios normativos" : "Completá todos los módulos para obtener el resultado"}
+            </p>
+          </div>
+          {!est && (
+            <div style={{background:"#0c1a2e",border:"1px solid #1e3a5f",borderRadius:8,padding:"10px 12px",fontSize:11,color:"#93c5fd",marginBottom:14}}>
+              <p style={{fontWeight:700,marginBottom:4}}>Criterios de evaluación automática:</p>
+              <p>· Sector <strong>Punto ciego</strong> → NO APTO</p>
+              <p>· Checklist ítem <strong>✗ NO</strong> → NO APTO</p>
+              <p>· Ensayo posición <strong>No visible</strong> → NO APTO</p>
+              <p>· Todos completos sin fallas → APTO</p>
+            </div>
+          )}
+          <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:8,marginBottom:14}}>
+            {[
+              {lbl:"Puntos ciegos", val:zRed,                            bad:zRed>0,  sub:`de ${SECTOR_DEFS.length} sectores`},
+              {lbl:"Checklist OK",  val:`${chkOK}/${CHECKLIST.length}`, bad:chkNO>0, sub:`${chkNO} fallidos`},
+              {lbl:"Visibles",      val:`${ensOK}/${POSICIONES.length}`,bad:ensNO>0, sub:`${ensNO} no visibles`},
+            ].map(({lbl,val,bad,sub}) => (
+              <div key={lbl} style={{border:`1px solid ${bad?"#dc2626":"#16a34a"}`,borderRadius:8,padding:"10px 8px",textAlign:"center",background:bad?"#1c0707":"#052e16"}}>
+                <div style={{fontSize:20,fontWeight:900,color:bad?"#f87171":"#4ade80"}}>{val}</div>
+                <div style={{fontSize:10,color:"#94a3b8",marginTop:2,fontWeight:600}}>{lbl}</div>
+                <div style={{fontSize:9,color:"#64748b",marginTop:1}}>{sub}</div>
+              </div>
+            ))}
+          </div>
+          {zGris>0 && (
+            <p style={{fontSize:11,color:"#fbbf24",background:"#1c1407",border:"1px solid #92400e",borderRadius:6,padding:"8px 12px",marginBottom:10}}>
+              ⚠ {zGris} sector(es) sin clasificar en el diagrama.
+            </p>
+          )}
+          {/* Acción Correctiva (si NO APTO) */}
+          {est === "NO APTO" && !reg.liberado && (
+            <div style={{...S.card, borderColor:"#dc2626", background:"#1c0707", marginBottom:14}}>
+              <label style={{...S.label, color:"#f87171"}}>Acción Correctiva de Liberación</label>
+              <textarea style={{...S.input, borderColor:"#dc262655"}} rows={2}
+                placeholder="Describa la acción para liberar este informe..."
+                value={reg.accionCorrectiva} onChange={e=>upd({accionCorrectiva:e.target.value})}/>
+              <button 
+                disabled={!reg.accionCorrectiva.trim()}
+                onClick={()=>upd({liberado:true})}
+                style={{width:"100%", marginTop:10, padding:8, borderRadius:6, background:reg.accionCorrectiva.trim()?"#dc2626":"#334155", color:"white", border:"none", fontWeight:800, cursor:reg.accionCorrectiva.trim()?"pointer":"not-allowed"}}>
+                LIBERAR INFORME
+              </button>
+            </div>
+          )}
+          {reg.liberado && (
+            <div style={{...S.card, borderColor:"#16a34a", background:"#052e16", marginBottom:14}}>
+              <p style={{fontSize:11, color:"#4ade80", fontWeight:800}}>INFORME LIBERADO CON ACCIÓN CORRECTIVA</p>
+              <p style={{fontSize:12, color:"#e2e8f0", marginTop:4}}>{reg.accionCorrectiva}</p>
+              <button onClick={()=>upd({liberado:false})} style={{background:"none", border:"none", color:"#94a3b8", fontSize:10, textDecoration:"underline", cursor:"pointer", marginTop:6}}>Anular liberación</button>
+            </div>
+          )}
+
+          {/* Exportar */}
+          <div style={{display:"grid",gridTemplateColumns:"1fr",gap:8,marginBottom:10}}>
+            <button onClick={()=>exportPDF(reg)}
+              style={{padding:"14px",borderRadius:7,background:"#1e293b",border:"1px solid #334155",color:"#e2e8f0",fontWeight:700,fontSize:14,cursor:"pointer"}}>
+              📄 Generar Protocolo PDF
+            </button>
+          </div>
+          <button onClick={saveReg}
+            style={{width:"100%",padding:"14px",borderRadius:8,background:"#1d4ed8",border:"none",color:"white",fontWeight:800,fontSize:14,letterSpacing:"0.5px",cursor:"pointer"}}>
+            GUARDAR EN HISTORIAL
+          </button>
+        </div>
+      );
+    }
+
+    function PanelHistorial({ saved, loading, loadReg, deleteReg }) {
+      const [sel, setSel] = React.useState([]);
+      
+      const toggleSel = id => setSel(p => p.includes(id) ? p.filter(x=>x!==id) : [...p, id]);
+      
+      const share = () => {
+        const items = saved.filter(r => sel.includes(r.id));
+        if (!items.length) return alert("Seleccioná al menos un informe.");
+        
+        let body = "INFORMES DE VISIBILIDAD Y CONDICIONES DE MANEJO\n\n";
+        items.forEach((r, i) => {
+          const est = calcEstado(r);
+          body += `${i+1}. ${r.apellido.toUpperCase()}, ${r.nombre} (DNI ${r.dni})\n`;
+          body += `   Movimiento: ${MOVIMIENTOS.find(m=>m.id===r.tipoMovimiento)?.label || r.tipoMovimiento}\n`;
+          body += `   Fecha: ${r.fecha} | Unidad: ${getUnidadLabel(r)}\n`;
+          if (r.lugar) body += `   Lugar: ${r.lugar} | Obra: ${r.obra || "—"}\n`;
+          body += `   Estado: ${est}\n`;
+          
+          if (est === "NO APTO" || r.liberado) {
+            body += `   MOTIVOS DE FALLA:\n`;
+            // Checklists
+            const chkFail = getChecklistForMov(r.tipoMovimiento).filter(c => r.checklist[c.id] === false);
+            chkFail.forEach(c => { body += `     - [Check] ${c.txt}\n`; });
+            // Zonas
+            const zFail = Object.entries(r.zonas).filter(([id, val]) => val === 'rojo');
+            zFail.forEach(([id]) => { body += `     - [Zona] Punto ciego en ${SECTOR_DEFS.find(s=>s.id===id).label}\n`; });
+            // Ensayo
+            if (r.tipoMovimiento === "izaje") {
+              const eFail = Object.entries(r.ensayo).filter(([id, val]) => val.visible === false);
+              eFail.forEach(([id]) => { body += `     - [Ensayo] No visible en posición ${id}\n`; });
+            }
+            
+            if (r.liberado) {
+              body += `   RESOLUCIÓN (Acción Correctiva):\n`;
+              body += `     > ${r.accionCorrectiva}\n`;
+            }
+          }
+          body += `   ---\n`;
+        });
+        
+        const mailto = `mailto:administracion@azilutsa.com.ar?subject=Informes de visibilidad y condiciones de manejo&body=${encodeURIComponent(body)}`;
+        window.location.href = mailto;
+      };
+
+      return (
+        <div>
+          <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",...S.sectionTitle}}>
+            <span>Historial ({saved.length})</span>
+            <div style={{display:"flex", gap:8}}>
+              {sel.length > 0 && (
+                <button onClick={share} style={{fontSize:11, background:"#1d4ed8", color:"white", padding:"4px 10px", borderRadius:5, fontWeight:700, border:"none", cursor:"pointer"}}>
+                  Compartir ({sel.length})
+                </button>
+              )}
+              {saved.length > 0 && (
+                <button onClick={()=>exportCSV(saved)} style={{fontSize:11,background:"#064e3b",border:"1px solid #065f46",color:"#d1fae5",padding:"4px 10px",borderRadius:5,fontWeight:700,cursor:"pointer"}}>
+                  CSV
+                </button>
+              )}
+            </div>
+          </div>
+          {loading && <p style={{textAlign:"center",color:"#64748b",padding:"40px 0",fontSize:13}}>Cargando...</p>}
+          {!loading && saved.length===0 && (
+            <div style={{textAlign:"center",padding:"48px 0",color:"#64748b"}}>
+              <p style={{fontSize:28,marginBottom:8}}>🗂️</p>
+              <p style={{fontSize:13,fontWeight:600}}>Sin registros</p>
+            </div>
+          )}
+          {saved.map(r => {
+            const est = calcEstado(r);
+            const ec  = est?.includes("APTO")?"#16a34a":est==="NO APTO"?"#dc2626":"#475569";
+            const isSel = sel.includes(r.id);
+            return (
+              <div key={r.id} style={{...S.card, borderColor:isSel?"#3b82f6":ec+"55", background:isSel?"#0f172a":"#020617", marginBottom:8, position:"relative"}}>
+                <div style={{display:"flex",alignItems:"flex-start", gap:12}}>
+                  <input type="checkbox" checked={isSel} onChange={()=>toggleSel(r.id)} style={{marginTop:4, transform:"scale(1.2)"}}/>
+                  <div style={{flex:1, minWidth:0}}>
+                    <p style={{fontSize:13,fontWeight:800,color:"#e2e8f0",whiteSpace:"nowrap",overflow:"hidden",textOverflow:"ellipsis"}}>
+                      {r.apellido}, {r.nombre}
+                    </p>
+                    <p style={{fontSize:11,color:"#64748b",marginTop:2}}>{r.fecha} · {getUnidadLabel(r)}</p>
+                  </div>
+                  <div style={{display:"flex",flexDirection:"column",alignItems:"flex-end",gap:8,flexShrink:0}}>
+                    <span style={{fontSize:9,fontWeight:800,padding:"2px 6px",borderRadius:4,background:ec,color:"white"}}>{est||"—"}</span>
+                    <div style={{display:"flex",gap:8}}>
+                      <button onClick={()=>loadReg(r)} style={{fontSize:11,color:"#60a5fa",background:"none",border:"none",cursor:"pointer"}}>Abrir</button>
+                      <button onClick={()=>exportPDF(r)} style={{fontSize:11,color:"#94a3b8",background:"none",border:"none",cursor:"pointer"}}>PDF</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      );
+    }
+
+    /* ═══════════════════════════════════════════════════════════════
+       APP — solo gestiona estado y navegación
+    ═══════════════════════════════════════════════════════════════ */
+
+    function App() {
+      const [desktop, setDesktop] = useState(window.innerWidth >= 768);
+      const [tab,     setTab]     = useState("id");
+      const [reg,     setReg]     = useState(makeReg);
+      const [saved,   setSaved]   = useState([]);
+      const [loading, setLoading] = useState(true);
+      const [toast,   setToast]   = useState({msg:"",type:"ok"});
+
+      /* Cargar desde localStorage */
+      useEffect(() => {
+        try {
+          const stored = localStorage.getItem("vis_registros");
+          if (stored) setSaved(JSON.parse(stored));
+        } catch {}
+        setLoading(false);
+      }, []);
+
+      /* Detectar resize para modo desktop/mobile */
+      useEffect(() => {
+        const handler = () => setDesktop(window.innerWidth >= 768);
+        window.addEventListener("resize", handler);
+        return () => window.removeEventListener("resize", handler);
+      }, []);
+
+      const showToast = (msg, type="ok") => {
+        setToast({msg, type});
+        setTimeout(() => setToast({msg:"",type:"ok"}), 2800);
+      };
+
+      const upd = useCallback(patch => setReg(p => ({...p,...patch})), []);
+
+      const toggleZona = useCallback(sid => {
+        setReg(p => {
+          const cur  = p.zonas[sid];
+          const next = ZONE_CYCLE[(ZONE_CYCLE.indexOf(cur)+1) % ZONE_CYCLE.length];
+          return {...p, zonas:{...p.zonas,[sid]:next}};
+        });
+      }, []);
+
+      const saveReg = useCallback(() => {
+        const ns = [reg, ...saved.filter(r=>r.id!==reg.id)];
+        try {
+          localStorage.setItem("vis_registros", JSON.stringify(ns));
+          setSaved(ns);
+          showToast("Registro guardado correctamente","ok");
+        } catch { showToast("Error al guardar — almacenamiento lleno","err"); }
+      }, [reg, saved]);
+
+      const deleteReg = useCallback(id => {
+        const ns = saved.filter(r=>r.id!==id);
+        try { localStorage.setItem("vis_registros", JSON.stringify(ns)); } catch {}
+        setSaved(ns);
+        showToast("Registro eliminado","warn");
+      }, [saved]);
+
+      const loadReg = r => { setReg(r); setTab("id"); showToast("Registro cargado","ok"); };
+      const newReg  = () => { setReg(makeReg()); setTab("id"); };
+
+      /* Renderizar panel activo — función que retorna JSX (no componente) para evitar remount al cambiar tab */
+      const renderPanel = () => {
+        switch(tab) {
+          case "id":        return <PanelID reg={reg} upd={upd}/>;
+          case "diagrama":  return <PanelDiagrama reg={reg} toggleZona={toggleZona}/>;
+          case "check":     return <PanelCheck reg={reg} upd={upd}/>;
+          case "ensayo":    return <PanelEnsayo reg={reg} upd={upd}/>;
+          case "resumen":   return <PanelResumen reg={reg} upd={upd} saved={saved} saveReg={saveReg}/>;
+          case "historial": return <PanelHistorial saved={saved} loading={loading} loadReg={loadReg} deleteReg={deleteReg}/>;
+          default:          return <PanelID reg={reg} upd={upd}/>;
+        }
+      };
+
+      const toastColor = toast.type==="ok"?"#16a34a":toast.type==="err"?"#dc2626":"#d97706";
+
+      return (
+        <div style={{minHeight:"100vh",background:"#020617",color:"#e2e8f0",fontFamily:"'Segoe UI',system-ui,sans-serif"}}>
+
+          {/* ── HEADER ── */}
+          <header style={{background:"#0a0f1a",borderBottom:"1px solid #1e293b",padding:"12px 16px",display:"flex",alignItems:"center",justifyContent:"space-between",position:"sticky",top:0,zIndex:30}}>
+            <div>
+              <div style={{fontSize:10,fontWeight:800,color:"#3b82f6",letterSpacing:"1.5px",textTransform:"uppercase"}}>Azilut SA — Seguridad Vial</div>
+              <div style={{fontSize:13,fontWeight:800,color:"#f1f5f9",letterSpacing:"0.3px"}}>Control de Visibilidad y Puntos Ciegos</div>
+            </div>
+            <div style={{display:"flex",alignItems:"center",gap:8}}>
+              {toast.msg && (
+                <span style={{fontSize:11,background:toastColor,color:"white",padding:"4px 10px",borderRadius:5,fontWeight:600,maxWidth:160,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>
+                  {toast.msg}
+                </span>
+              )}
+              <button onClick={newReg}
+                style={{fontSize:11,background:"#1e293b",border:"1px solid #334155",color:"#94a3b8",padding:"5px 11px",borderRadius:5,fontWeight:700,cursor:"pointer",whiteSpace:"nowrap"}}>
+                + Nuevo
+              </button>
+              <button onClick={()=>setDesktop(d=>!d)}
+                style={{fontSize:18,background:"none",border:"none",cursor:"pointer",color:"#64748b"}} title="Cambiar vista">
+                {desktop?"📱":"🖥️"}
+              </button>
+            </div>
+          </header>
+
+          <div style={desktop?{display:"flex"}:{}}>
+            {/* ── SIDEBAR (desktop) ── */}
+            {desktop && (
+              <nav style={{width:200,background:"#0a0f1a",borderRight:"1px solid #1e293b",flexShrink:0,position:"sticky",top:53,height:"calc(100vh - 53px)",overflowY:"auto"}}>
+                {TABS.map(t=>(
+                  <button key={t.id} onClick={()=>setTab(t.id)}
+                    style={{width:"100%",display:"flex",alignItems:"center",gap:10,padding:"12px 18px",fontSize:12,fontWeight:600,textAlign:"left",
+                      background:tab===t.id?"#1d4ed8":"transparent",
+                      color:tab===t.id?"white":"#94a3b8",
+                      border:"none",cursor:"pointer",
+                      borderLeft:tab===t.id?"3px solid #60a5fa":"3px solid transparent",
+                      transition:"all .15s"}}>
+                    <span style={{fontSize:14}}>{t.icon}</span>{t.full}
+                  </button>
+                ))}
+              </nav>
+            )}
+
+            {/* ── MAIN ── */}
+            <main style={{flex:1,padding:16,maxWidth:desktop?640:"100%",paddingBottom:desktop?32:96}}>
+              {renderPanel()}
+            </main>
+          </div>
+
+          {/* ── BOTTOM NAV (mobile) ── */}
+          {!desktop && (
+            <nav style={{position:"fixed",bottom:0,left:0,right:0,background:"#0a0f1a",borderTop:"1px solid #1e293b",display:"flex",zIndex:30}}>
+              {TABS.map(t=>(
+                <button key={t.id} onClick={()=>setTab(t.id)}
+                  style={{flex:1,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",
+                    padding:"8px 2px",background:"none",border:"none",
+                    borderTop:tab===t.id?"2px solid #3b82f6":"2px solid transparent",
+                    color:tab===t.id?"#60a5fa":"#475569",cursor:"pointer",transition:"all .15s"}}>
+                  <span style={{fontSize:16,lineHeight:1}}>{t.icon}</span>
+                  <span style={{fontSize:8,fontWeight:700,marginTop:2,letterSpacing:"0.3px"}}>{t.short}</span>
+                </button>
+              ))}
+            </nav>
+          )}
+        </div>
+      );
+    }
+
+    /* ── MOUNT ── */
+    ReactDOM.createRoot(document.getElementById("root")).render(<App/>);
+  </script>
+</body>
+</html>
